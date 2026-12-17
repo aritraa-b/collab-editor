@@ -2,26 +2,20 @@ const crypto = require('crypto');
 const { app } = require('@azure/functions');
 const { ContainerInstanceManagementClient } = require('@azure/arm-containerinstance');
 const { DefaultAzureCredential } = require('@azure/identity');
-const { AuthError, bearerToken, verifyIdToken, userKey } = require('../lib/auth');
+const { userKey } = require('../lib/auth');
+const { runnerConfig } = require('../lib/config');
+const { preflight, json, requireUser, readJson } = require('../lib/http');
 const { validateRunRequest, containerSpec } = require('../lib/runner');
 
-const subscriptionId = '776eb59a-587b-4e60-9157-7ae021c32fef';
-const resourceGroup = 'collab-editor-rg';
 const RUNNER_PREFIX = 'runner-';
-const MAX_CONCURRENT_RUNS = Number(process.env.MAX_CONCURRENT_RUNS || 3);
 const POLL_INTERVAL_MS = 5000;
 const MAX_POLLS = 12; // about 60 seconds of run time
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
-const json = (status, body) => ({
-  status,
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify(body),
-});
 
 // Counts runner containers that still exist, using Azure itself as the shared
 // state so the limits hold across every Function App instance.
-async function activeRuns(client, ownerKey) {
+async function activeRuns(client, resourceGroup, ownerKey) {
   let total = 0;
   let mine = 0;
   for await (const group of client.containerGroups.listByResourceGroup(resourceGroup)) {
@@ -33,25 +27,24 @@ async function activeRuns(client, ownerKey) {
 }
 
 app.http('executeCode', {
-  methods: ['POST'],
+  methods: ['POST', 'OPTIONS'],
   authLevel: 'anonymous', // access is checked below with the user's Entra ID token
   handler: async (request, context) => {
-    let claims;
-    try {
-      claims = await verifyIdToken(bearerToken(request));
-    } catch (err) {
-      if (err instanceof AuthError) return json(401, { error: err.message });
-      context.error('Auth configuration error:', err.message);
-      return json(500, { error: 'Server is not configured for sign-in' });
-    }
+    if (request.method === 'OPTIONS') return preflight('POST');
 
-    let body;
+    const { claims, response } = await requireUser(request, context);
+    if (response) return response;
+
+    let config;
     try {
-      body = await request.json();
-    } catch {
-      return json(400, { error: 'Request body must be JSON' });
+      config = runnerConfig();
+    } catch (err) {
+      context.error(err.message);
+      return json(500, { error: 'Code running is not configured on the server' });
     }
-    const check = validateRunRequest(body);
+    const { subscriptionId, resourceGroup, location, maxConcurrentRuns } = config;
+
+    const check = validateRunRequest(await readJson(request));
     if (!check.ok) return json(400, { error: check.error });
     const { code, language, stdin } = check.value;
 
@@ -60,13 +53,13 @@ app.http('executeCode', {
 
     let runs;
     try {
-      runs = await activeRuns(client, owner);
+      runs = await activeRuns(client, resourceGroup, owner);
     } catch (err) {
       context.error('Could not check active runs:', err.message);
       return json(503, { error: 'The runner is unavailable. Try again later.' });
     }
     if (runs.mine > 0) return json(429, { error: 'You already have code running. Wait for it to finish.' });
-    if (runs.total >= MAX_CONCURRENT_RUNS) return json(429, { error: 'The runner is busy. Try again in a minute.' });
+    if (runs.total >= maxConcurrentRuns) return json(429, { error: 'The runner is busy. Try again in a minute.' });
 
     const containerName = `${RUNNER_PREFIX}${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
     const spec = containerSpec(language, code, stdin);
@@ -74,7 +67,7 @@ app.http('executeCode', {
 
     try {
       await client.containerGroups.beginCreateOrUpdateAndWait(resourceGroup, containerName, {
-        location: 'centralindia',
+        location,
         osType: 'Linux',
         restartPolicy: 'Never',
         tags: { owner },

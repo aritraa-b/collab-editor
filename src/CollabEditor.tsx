@@ -84,14 +84,26 @@ export default function CollabEditor() {
   const handleSaveDraft = async () => {
     setSaving(true);
     try {
-      await fetch(`${API}/savedraft`, {
+      const idToken = await getIdToken(instance);
+      const response = await fetch(`${API}/savedraft`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId, codeContent: code, userId: user?.username })
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
+        body: JSON.stringify({ sessionId, codeContent: code })
       });
-      setSaved(true);
-      setTimeout(() => setSaved(false), 3000);
-    } catch (err) { console.error(err); }
+      if (response.ok) {
+        setSaved(true);
+        setTimeout(() => setSaved(false), 3000);
+      } else {
+        const result = await response.json().catch(() => ({}));
+        setOutput(`❌ Save failed: ${result.error || `HTTP ${response.status}`}`);
+      }
+    } catch (err) {
+      if (err instanceof InteractionRequiredAuthError) {
+        instance.acquireTokenRedirect(loginRequest); // session expired: sign in again
+        return;
+      }
+      setOutput("❌ Save failed");
+    }
     setSaving(false);
   };
 
