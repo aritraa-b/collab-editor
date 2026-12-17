@@ -55,14 +55,14 @@ A production-grade collaborative coding platform built with React, Azure Functio
 
 | Layer | Technology |
 |-------|------------|
-| Frontend | React 19, TypeScript, Monaco Editor |
+| Frontend | React 19, TypeScript, Monaco Editor, built with Vite |
 | Authentication | Microsoft Entra ID (MSAL) |
 | Real-time Sync | Azure SignalR Service (Serverless) |
 | Backend | Azure Functions v4 (Node.js) |
 | Code Execution | Azure Container Instances (Docker) |
 | Storage | Azure Blob Storage (draft code) + Table Storage (draft index) |
 | Hosting | Netlify |
-| Routing | React Router v6 |
+| Routing | React Router v7 |
 
 ---
 
@@ -86,7 +86,7 @@ cd collab-editor
 # Install dependencies
 npm install
 
-# Start development server
+# Start development server (http://localhost:3000)
 npm start
 ```
 
@@ -134,8 +134,10 @@ cd collab-editor-backend
 npm test          # 29 unit tests (token checks, room isolation, limits, drafts)
 ```
 
-GitHub Actions runs these tests plus the frontend typecheck, lint and production
-build on every push and pull request.
+For the frontend, `npm run typecheck`, `npm run lint` and `npm run build` check types,
+lint the code and build the production bundle. GitHub Actions runs all of these on
+every push and pull request, and Dependabot watches both projects for vulnerable
+packages.
 
 ---
 
