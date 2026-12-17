@@ -2,13 +2,17 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMsal } from "@azure/msal-react";
 
+const ROOM_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+// Always 6 characters, from the browser's secure random generator.
+// (Math.random().toString(36) could occasionally give a shorter code.)
 function generateRoomId() {
-  return Math.random().toString(36).substring(2, 8).toUpperCase();
+  const bytes = crypto.getRandomValues(new Uint8Array(6));
+  return Array.from(bytes, (b) => ROOM_CHARS[b % ROOM_CHARS.length]).join("");
 }
 
 export default function Lobby() {
   const [roomInput, setRoomInput] = useState("");
-  const [copied, setCopied] = useState(false);
   const navigate = useNavigate();
   const { accounts } = useMsal();
   const user = accounts[0];
@@ -21,14 +25,6 @@ export default function Lobby() {
   const joinRoom = () => {
     const id = roomInput.trim().toUpperCase();
     if (id) navigate(`/room/${id}`);
-  };
-
-  const copyLink = (roomId: string) => {
-    navigator.clipboard.writeText(
-      `${window.location.origin}/room/${roomId}`
-    );
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
   };
 
   return (
