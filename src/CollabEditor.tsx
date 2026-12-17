@@ -3,6 +3,8 @@ import { useParams, useNavigate } from "react-router-dom";
 import Editor from "@monaco-editor/react";
 import * as signalR from "@microsoft/signalr";
 import { useMsal } from "@azure/msal-react";
+import { InteractionRequiredAuthError } from "@azure/msal-browser";
+import { loginRequest } from "./authConfig";
 
 export default function CollabEditor() {
   const [stdin, setStdin] = useState("");
@@ -18,7 +20,7 @@ export default function CollabEditor() {
   const [language, setLanguage] = useState("javascript");
   const [copied, setCopied] = useState(false);
   const connectionRef = useRef<signalR.HubConnection | null>(null);
-  const { accounts } = useMsal();
+  const { instance, accounts } = useMsal();
   const user = accounts[0];
 
   useEffect(() => {
@@ -72,14 +74,27 @@ export default function CollabEditor() {
     setRunning(true);
     setOutput("⏳ Running your code...");
     try {
+      // The server checks this token, so only signed-in users can run code.
+      const account = instance.getActiveAccount() ?? accounts[0];
+      const { idToken } = await instance.acquireTokenSilent({ ...loginRequest, account });
       const response = await fetch("https://collab-editor-functions.azurewebsites.net/api/executecode", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
         body: JSON.stringify({ code, language, stdin })
       });
-      const result = await response.json();
-      setOutput(result.output || result.error || "No output");
-    } catch { setOutput("❌ Error running code"); }
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setOutput(`❌ ${result.error || `Request failed (HTTP ${response.status})`}`);
+      } else {
+        setOutput(result.output || "No output");
+      }
+    } catch (err) {
+      if (err instanceof InteractionRequiredAuthError) {
+        instance.acquireTokenRedirect(loginRequest); // session expired: sign in again
+        return;
+      }
+      setOutput("❌ Error running code");
+    }
     setRunning(false);
   };
 
