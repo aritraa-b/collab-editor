@@ -1,5 +1,7 @@
 # 🖥️ Real-Time Collaborative Code Editor
 
+[![CI](https://github.com/aritraa-b/collab-editor/actions/workflows/ci.yml/badge.svg)](https://github.com/aritraa-b/collab-editor/actions/workflows/ci.yml)
+
 A production-grade collaborative coding platform built with React, Azure Functions, and Azure SignalR — enabling multiple users to write, share, and execute code together in real time.
 
 🌐 **Live Demo:** [realtime-editor-aritra.netlify.app](https://realtime-editor-aritra.netlify.app)
@@ -58,7 +60,7 @@ A production-grade collaborative coding platform built with React, Azure Functio
 | Real-time Sync | Azure SignalR Service (Serverless) |
 | Backend | Azure Functions v4 (Node.js) |
 | Code Execution | Azure Container Instances (Docker) |
-| Database | Azure Table Storage |
+| Storage | Azure Blob Storage (draft code) + Table Storage (draft index) |
 | Hosting | Netlify |
 | Routing | React Router v6 |
 
@@ -78,7 +80,7 @@ A production-grade collaborative coding platform built with React, Azure Functio
 
 ```bash
 # Clone the repository
-git clone https://github.com/your-username/collab-editor.git
+git clone https://github.com/aritraa-b/collab-editor.git
 cd collab-editor
 
 # Install dependencies
@@ -104,20 +106,36 @@ cp local.settings.example.json local.settings.json
 func start
 ```
 
-### Environment Variables
+### Configuration
 
-Create `collab-editor-backend/local.settings.json`:
+Copy `collab-editor-backend/local.settings.example.json` to `local.settings.json`
+(git-ignored) for local runs. In Azure, set the same values as Function App
+**application settings**. Never commit real connection strings.
 
-```json
-{
-  "IsEncrypted": false,
-  "Values": {
-    "AzureWebJobsStorage": "<your-storage-connection-string>",
-    "FUNCTIONS_WORKER_RUNTIME": "node",
-    "AzureSignalRConnectionString": "<your-signalr-connection-string>"
-  }
-}
+| Setting | Required | Purpose |
+|---------|----------|---------|
+| `AzureWebJobsStorage` | Yes | Functions runtime storage |
+| `AzureSignalRConnectionString` | Yes | SignalR Service connection |
+| `STORAGE_CONNECTION_STRING` | Yes | Draft storage (Blob + Table) |
+| `ENTRA_CLIENT_ID` | Yes | App (client) ID used to verify sign-in tokens |
+| `AZURE_SUBSCRIPTION_ID` | Yes | Subscription where code runners are created |
+| `RUNNER_RESOURCE_GROUP` | No | Resource group for runners (default `collab-editor-rg`) |
+| `RUNNER_LOCATION` | No | Azure region for runners (default `centralindia`) |
+| `MAX_CONCURRENT_RUNS` | No | Max code runs at once across all users (default `3`) |
+| `ALLOWED_ORIGIN` | No | Frontend origin for CORS (default: the Netlify site) |
+
+The Function App's managed identity needs permission to create and delete
+container groups in the runner resource group.
+
+### Running Tests
+
+```bash
+cd collab-editor-backend
+npm test          # 29 unit tests (token checks, room isolation, limits, drafts)
 ```
+
+GitHub Actions runs these tests plus the frontend typecheck, lint and production
+build on every push and pull request.
 
 ---
 
@@ -136,11 +154,15 @@ collab-editor/
 │   ├── Lobby.tsx           # Room creation/joining
 │   └── index.tsx           # Entry point
 ├── collab-editor-backend/
-│   └── src/functions/
-│       ├── negotiate.js    # SignalR connection negotiation
-│       ├── sendCode.js     # Broadcast code changes
-│       ├── saveDraft.js    # Persist code to storage
-│       └── executeCode.js  # Run code in containers
+│   ├── src/functions/
+│   │   ├── negotiate.js    # SignalR connection negotiation
+│   │   ├── joinRoom.js     # Add a connection to its room's group
+│   │   ├── sendCode.js     # Send code changes to one room
+│   │   ├── saveDraft.js    # Persist code to storage
+│   │   └── executeCode.js  # Run code in containers
+│   ├── src/lib/            # Auth, SignalR, config, validation helpers
+│   └── test/               # node:test unit tests
+├── .github/workflows/ci.yml
 └── package.json
 ```
 
@@ -181,15 +203,19 @@ netlify deploy --dir=build --prod
 
 ### Real-Time Sync Flow
 ```
+User joins a room
+      ↓
+POST /api/joinroom  → connection added to SignalR group "room-<code>"
+
 User A types code
       ↓
-POST /api/sendcode
+POST /api/sendcode (with sign-in token)
       ↓
-Azure Function → SignalR REST API
+Azure Function verifies token → SignalR REST API
       ↓
-SignalR broadcasts to all clients in hub
+SignalR sends only to that room's group (not back to User A)
       ↓
-User B receives ReceiveCode event
+User B (same room) receives ReceiveCode event
       ↓
 Monaco Editor updates instantly
 ```
@@ -198,7 +224,9 @@ Monaco Editor updates instantly
 ```
 User clicks Run
       ↓
-POST /api/executecode (code + language + stdin)
+POST /api/executecode (code + language + stdin, with sign-in token)
+      ↓
+Azure Function verifies token, size limits and run limits
       ↓
 Azure Function creates Container Instance
       ↓
@@ -211,17 +239,31 @@ Output returned to user (~30-60 seconds)
 
 ---
 
+## 🔒 Security
+
+- Every API call except `negotiate` requires a Microsoft Entra ID token, verified
+  on the server (signature, audience, issuer, expiry). The frontend login alone
+  is not trusted.
+- Edits are sent only to the room's SignalR group; a bare SignalR connection
+  receives nothing until it joins a room.
+- Code runs in a throwaway container (0.5 CPU, 0.5 GB, 60 s), one run per user
+  and a capped number overall; containers are always deleted afterwards.
+- Inputs are validated (room codes, code and draft sizes) and server errors are
+  not echoed to the browser.
+
 ## ⚠️ Known Limitations
 
 - Code execution takes 30–60 seconds (Azure Container Instance cold start)
 - Interactive terminal programs require stdin to be pre-supplied
 - All users in the same room share the same editor state
+- Anyone with a Microsoft account can sign in; run limits, not allow-lists, protect the code runner
+- Runner containers have outbound internet access during a run
 
 ---
 
 ## 📄 License
 
-MIT License — feel free to use this project for learning or portfolio purposes.
+[MIT](LICENSE) — feel free to use this project for learning or portfolio purposes.
 
 ---
 
