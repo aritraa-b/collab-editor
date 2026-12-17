@@ -1,73 +1,39 @@
 const { app } = require('@azure/functions');
+const { preflight, json, requireUser, readJson } = require('../lib/http');
+const { createClient, isValidRoomId, MAX_CODE_BYTES } = require('../lib/signalr');
 
+// Sends an edit to everyone else in the same room (not to every connected user).
 app.http('sendCode', {
   methods: ['POST', 'OPTIONS'],
-  authLevel: 'anonymous',
+  authLevel: 'anonymous', // access is checked with the user's Entra ID token
   handler: async (request, context) => {
-    if (request.method === 'OPTIONS') {
-      return {
-        status: 204,
-        headers: {
-          'Access-Control-Allow-Origin': 'https://realtime-editor-aritra.netlify.app',
-          'Access-Control-Allow-Methods': 'POST, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type',
-          'Access-Control-Allow-Credentials': 'true'
-        }
-      };
+    if (request.method === 'OPTIONS') return preflight('POST');
+
+    const { claims, response } = await requireUser(request, context);
+    if (response) return response;
+
+    const body = await readJson(request);
+    if (!body) return json(400, { error: 'Request body must be JSON' });
+    const { sessionId, codeContent, connectionId } = body;
+    if (!isValidRoomId(sessionId)) return json(400, { error: 'Invalid room code' });
+    if (typeof codeContent !== 'string' || Buffer.byteLength(codeContent) > MAX_CODE_BYTES) {
+      return json(400, { error: `Code must be text up to ${MAX_CODE_BYTES / 1024} KB` });
     }
 
-    const { sessionId, codeContent, userId } = await request.json();
-    const connectionString = process.env.AzureSignalRConnectionString;
-    
-    // Parse endpoint and key from connection string
-    const endpointMatch = connectionString.match(/Endpoint=(https?:\/\/[^;]+)/);
-    const keyMatch = connectionString.match(/AccessKey=([^;]+)/);
-    
-    const endpoint = endpointMatch[1];
-    const accessKey = keyMatch[1];
-    const hubName = 'default';
+    // The author's name comes from the verified token, not from the request body.
+    const userId = claims.preferred_username || claims.name || 'anonymous';
 
-    // Generate JWT
-    const crypto = require('crypto');
-    const url = `${endpoint}/api/v1/hubs/${hubName}`;
-    
-    const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
-    const payload = Buffer.from(JSON.stringify({
-      aud: url,
-      iat: Math.floor(Date.now() / 1000),
-      exp: Math.floor(Date.now() / 1000) + 3600
-    })).toString('base64url');
-    
-    const signature = crypto
-      .createHmac('sha256', accessKey)
-      .update(`${header}.${payload}`)
-      .digest('base64url');
-    
-    const token = `${header}.${payload}.${signature}`;
-
-    // Broadcast to all clients in the hub
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
-        target: 'ReceiveCode',
-        arguments: [{ sessionId, codeContent, userId }]
-      })
-    });
-
-    context.log('Broadcast status:', response.status);
-
-    return {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': 'https://realtime-editor-aritra.netlify.app',
-        'Access-Control-Allow-Credentials': 'true'
-      },
-      body: JSON.stringify({ success: true })
-    };
-  }
+    try {
+      await createClient().sendToRoom(
+        sessionId,
+        'ReceiveCode',
+        [{ sessionId, codeContent, userId }],
+        typeof connectionId === 'string' ? connectionId : undefined,
+      );
+      return json(200, { success: true });
+    } catch (err) {
+      context.error('sendCode failed:', err.message);
+      return json(502, { error: 'Could not send the update' });
+    }
+  },
 });

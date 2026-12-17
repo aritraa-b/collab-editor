@@ -3,8 +3,17 @@ import { useParams, useNavigate } from "react-router-dom";
 import Editor from "@monaco-editor/react";
 import * as signalR from "@microsoft/signalr";
 import { useMsal } from "@azure/msal-react";
-import { InteractionRequiredAuthError } from "@azure/msal-browser";
+import { InteractionRequiredAuthError, IPublicClientApplication } from "@azure/msal-browser";
 import { loginRequest } from "./authConfig";
+
+const API = "https://collab-editor-functions.azurewebsites.net/api";
+
+// The backend checks this Microsoft ID token on every protected request.
+async function getIdToken(instance: IPublicClientApplication): Promise<string> {
+  const account = instance.getActiveAccount() ?? instance.getAllAccounts()[0];
+  const { idToken } = await instance.acquireTokenSilent({ ...loginRequest, account });
+  return idToken;
+}
 
 export default function CollabEditor() {
   const [stdin, setStdin] = useState("");
@@ -25,31 +34,47 @@ export default function CollabEditor() {
 
   useEffect(() => {
     const connection = new signalR.HubConnectionBuilder()
-      .withUrl("https://collab-editor-functions.azurewebsites.net/api", {
+      .withUrl(API, {
         withCredentials: true
       })
       .withAutomaticReconnect()
       .build();
 
     connection.on("ReceiveCode", (data) => {
+      // The server only sends this room's updates; this check is a second guard.
       if (data.sessionId === sessionId) {
         setCode(data.codeContent);
       }
     });
 
-    connection.start().catch(console.error);
+    // Join this room's group. A reconnect gets a new connection id, so join again.
+    const joinRoom = async (connectionId?: string | null) => {
+      if (!connectionId) return;
+      const idToken = await getIdToken(instance);
+      const response = await fetch(`${API}/joinroom`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
+        body: JSON.stringify({ sessionId, connectionId })
+      });
+      if (!response.ok) console.error("Could not join room:", response.status);
+    };
+    connection.onreconnected((id) => { joinRoom(id).catch(console.error); });
+
+    connection.start().then(() => joinRoom(connection.connectionId)).catch(console.error);
     connectionRef.current = connection;
     return () => { connection.stop(); };
-  }, [sessionId]);
+  }, [sessionId, instance]);
 
   const handleChange = async (value: string | undefined) => {
     if (!value) return;
     setCode(value);
     try {
-      await fetch("https://collab-editor-functions.azurewebsites.net/api/sendcode", {
+      const idToken = await getIdToken(instance);
+      await fetch(`${API}/sendcode`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId, codeContent: value, userId: user?.username })
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
+        // connectionId lets the server skip echoing the edit back to its author
+        body: JSON.stringify({ sessionId, codeContent: value, connectionId: connectionRef.current?.connectionId })
       });
     } catch (err) {
       console.error("Sync error:", err);
@@ -59,7 +84,7 @@ export default function CollabEditor() {
   const handleSaveDraft = async () => {
     setSaving(true);
     try {
-      await fetch("https://collab-editor-functions.azurewebsites.net/api/savedraft", {
+      await fetch(`${API}/savedraft`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sessionId, codeContent: code, userId: user?.username })
@@ -75,9 +100,8 @@ export default function CollabEditor() {
     setOutput("⏳ Running your code...");
     try {
       // The server checks this token, so only signed-in users can run code.
-      const account = instance.getActiveAccount() ?? accounts[0];
-      const { idToken } = await instance.acquireTokenSilent({ ...loginRequest, account });
-      const response = await fetch("https://collab-editor-functions.azurewebsites.net/api/executecode", {
+      const idToken = await getIdToken(instance);
+      const response = await fetch(`${API}/executecode`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
         body: JSON.stringify({ code, language, stdin })
