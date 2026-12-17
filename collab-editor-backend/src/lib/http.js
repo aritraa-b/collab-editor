@@ -1,27 +1,27 @@
 // Shared HTTP helpers: CORS for the Netlify frontend, JSON responses and auth.
 
 const { AuthError, bearerToken, verifyIdToken } = require('./auth');
+const { allowedOrigin } = require('./config');
 
-const ALLOWED_ORIGIN = 'https://realtime-editor-aritra.netlify.app';
-
-const corsHeaders = {
-  'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
+const corsHeaders = () => ({
+  'Access-Control-Allow-Origin': allowedOrigin(),
   'Access-Control-Allow-Credentials': 'true',
-};
+});
 
 function preflight(methods) {
   return {
     status: 204,
     headers: {
-      ...corsHeaders,
+      ...corsHeaders(),
       'Access-Control-Allow-Methods': `${methods}, OPTIONS`,
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      // X-Requested-With is sent by the SignalR client during negotiate
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With',
     },
   };
 }
 
 function json(status, body) {
-  return { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  return { status, headers: { ...corsHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
 }
 
 /** Returns { claims } for a signed-in caller, or { response } to send back instead. */

@@ -1,4 +1,5 @@
 const { app, input } = require('@azure/functions');
+const { preflight, json } = require('../lib/http');
 
 const signalRInput = input.generic({
   type: 'signalRConnectionInfo',
@@ -7,32 +8,15 @@ const signalRInput = input.generic({
   connectionStringSetting: 'AzureSignalRConnectionString'
 });
 
+// Gives the browser a SignalR connection. It stays anonymous on purpose: a bare
+// connection receives nothing, because messages only go to room groups and
+// joining a room (joinRoom) requires a verified sign-in.
 app.http('negotiate', {
   methods: ['GET', 'POST', 'OPTIONS'],
   authLevel: 'anonymous',
   extraInputs: [signalRInput],
   handler: async (request, context) => {
-    if (request.method === 'OPTIONS') {
-      return {
-        status: 204,
-        headers: {
-          'Access-Control-Allow-Origin': 'https://realtime-editor-aritra.netlify.app',
-          'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, x-requested-with',
-          'Access-Control-Allow-Credentials': 'true'
-        }
-      };
-    }
-
-    const connectionInfo = context.extraInputs.get(signalRInput);
-    return {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': 'https://realtime-editor-aritra.netlify.app',
-        'Access-Control-Allow-Credentials': 'true'
-      },
-      body: JSON.stringify(connectionInfo)
-    };
+    if (request.method === 'OPTIONS') return preflight('GET, POST');
+    return json(200, context.extraInputs.get(signalRInput));
   }
 });
