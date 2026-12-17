@@ -5,7 +5,8 @@
   "main": "src/functions/*.js",
   "scripts": {
     "start": "func start",
-    "build": "echo No build step"
+    "build": "echo No build step",
+    "test": "node --test"
   },
   "dependencies": {
     "@azure/arm-containerinstance": "^9.1.0",

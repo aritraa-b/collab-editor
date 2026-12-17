@@ -4,6 +4,8 @@
     "AzureWebJobsStorage": "<your-storage-connection-string>",
     "FUNCTIONS_WORKER_RUNTIME": "node",
     "AzureSignalRConnectionString": "<your-signalr-connection-string>",
-    "STORAGE_CONNECTION_STRING": "<your-storage-connection-string>"
+    "STORAGE_CONNECTION_STRING": "<your-storage-connection-string>",
+    "ENTRA_CLIENT_ID": "<your-entra-app-client-id>",
+    "MAX_CONCURRENT_RUNS": "3"
   }
 }
