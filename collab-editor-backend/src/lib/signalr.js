@@ -11,7 +11,11 @@ function parseConnectionString(connectionString) {
   const endpoint = /Endpoint=(https?:\/\/[^;]+)/i.exec(connectionString || '');
   const accessKey = /AccessKey=([^;]+)/i.exec(connectionString || '');
   if (!endpoint || !accessKey) throw new Error('AzureSignalRConnectionString is missing or invalid');
-  return { endpoint: endpoint[1].replace(/\/$/, ''), accessKey: accessKey[1] };
+  // Optional Port= (used by the local SignalR emulator and custom endpoints).
+  const port = /(?:^|;)\s*Port=(\d+)/i.exec(connectionString);
+  const url = new URL(endpoint[1]);
+  if (port) url.port = port[1];
+  return { endpoint: url.origin + url.pathname.replace(/\/$/, ''), accessKey: accessKey[1] };
 }
 
 // Short-lived HS256 token for one REST URL, signed with the SignalR access key.

@@ -6,7 +6,9 @@ import { useMsal } from "@azure/msal-react";
 import { InteractionRequiredAuthError, IPublicClientApplication } from "@azure/msal-browser";
 import { loginRequest } from "./authConfig";
 
-const API = "https://collab-editor-functions.azurewebsites.net/api";
+// Backend base URL. Set VITE_API_URL (e.g. in .env.local) to point at another backend,
+// such as a local Functions host: VITE_API_URL=http://localhost:7071/api
+const API: string = import.meta.env.VITE_API_URL ?? "https://collab-editor-functions.azurewebsites.net/api";
 
 // The backend checks this Microsoft ID token on every protected request.
 async function getIdToken(instance: IPublicClientApplication): Promise<string> {

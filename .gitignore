@@ -25,3 +25,5 @@ yarn-error.log*
 
 # VS Code
 .vscode/
+# Local Azure Storage emulator data
+.azurite/
