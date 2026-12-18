@@ -17,6 +17,11 @@ test('parses endpoint and key from the connection string', () => {
   assert.throws(() => parseConnectionString(''), /missing or invalid/);
 });
 
+test('keeps the Port= setting, as the local SignalR emulator uses', () => {
+  const local = `Endpoint=http://localhost;Port=8888;AccessKey=${KEY};Version=1.0;`;
+  assert.deepStrictEqual(parseConnectionString(local), { endpoint: 'http://localhost:8888', accessKey: KEY });
+});
+
 test('rest token is a valid short-lived HS256 JWT for the given URL', () => {
   const token = restToken('https://x/api/v1/hubs/default/groups/room-A', KEY, 1000);
   const claims = jwt.verify(token, KEY, { algorithms: ['HS256'], clockTimestamp: 1100 });

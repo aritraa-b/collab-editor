@@ -4,7 +4,11 @@
 
 A production-grade collaborative coding platform built with React, Azure Functions, and Azure SignalR — enabling multiple users to write, share, and execute code together in real time.
 
-🌐 **Live Demo:** [realtime-editor-aritra.netlify.app](https://realtime-editor-aritra.netlify.app)
+![Two browser windows in the same room: code typed in one appears live in the other](docs/demo.gif)
+
+*Two windows in the same room: edits sync live both ways through SignalR, then the draft is saved. Recorded on the local setup below.*
+
+🌐 **Live demo:** offline while the backend moves to new Azure infrastructure. [Run it locally](#run-it-locally-without-azure) in the meantime.
 
 ---
 
@@ -127,11 +131,36 @@ Copy `collab-editor-backend/local.settings.example.json` to `local.settings.json
 The Function App's managed identity needs permission to create and delete
 container groups in the runner resource group.
 
+### Run it locally without Azure
+
+The whole app runs on one machine with Microsoft's emulators, with no Azure account
+or keys. Sign-in still uses your Microsoft account; code execution needs Azure and is
+the one feature that doesn't work locally.
+
+```bash
+# 1. Local Azure Storage (drafts)
+npx azurite --silent --location .azurite
+
+# 2. Local Azure SignalR (real-time sync)
+dotnet tool install -g Microsoft.Azure.SignalR.Emulator
+asrs-emulator start          # prints a connection string with Port=8888
+
+# 3. Backend: in local.settings.json use "UseDevelopmentStorage=true" for both
+#    storage settings and the emulator's connection string for SignalR
+cd collab-editor-backend && func start
+
+# 4. Frontend, pointed at the local backend
+VITE_API_URL=http://localhost:7071/api npm start
+```
+
+Create the `CodeDrafts` table once in Azurite (for example with Azure Storage Explorer)
+so drafts can be saved.
+
 ### Running Tests
 
 ```bash
 cd collab-editor-backend
-npm test          # 29 unit tests (token checks, room isolation, limits, drafts)
+npm test          # 30 unit tests (token checks, room isolation, limits, drafts)
 ```
 
 For the frontend, `npm run typecheck`, `npm run lint` and `npm run build` check types,
@@ -145,9 +174,10 @@ packages.
 
 ```
 collab-editor/
+├── index.html              # Vite entry page
 ├── public/
-│   ├── index.html
 │   └── _redirects          # Netlify SPA routing
+├── docs/demo.gif           # README demo recording
 ├── src/
 │   ├── App.tsx             # Root component + routing
 │   ├── App.css             # Global styles
